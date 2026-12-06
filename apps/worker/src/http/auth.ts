@@ -1,3 +1,4 @@
+import { checkLoginBlock, clearPasswordFailures, recordPasswordFailure, loginIpKey } from "../domain/login-lockout.ts"
 import { authRateLimit, beginLoginStep } from "./account-security.ts"
 import type { ApiErrorBody, ErrorCode } from "@besh/contracts"
 
@@ -42,6 +43,8 @@ function isSecure(request: Request): boolean {
 export async function handleLogin(request: Request, env: AuthEnv): Promise<Response> {
   if (request.method !== "POST") return jsonError("INVALID_REQUEST", "Method not allowed", 405)
 
+  const blocked = await checkLoginBlock(request, env.DB)
+  if (blocked) return blocked
   if (!await authRateLimit(request, env.DB)) return jsonError("FORBIDDEN", "Too many attempts; try again in five minutes", 429)
 
   let body: unknown
@@ -86,15 +89,20 @@ export async function handleLogin(request: Request, env: AuthEnv): Promise<Respo
   // Always run the password check so the timing of a bad username matches a bad
   // password instead of returning immediately.
   const passwordOk = await verifyPassword(password, admin)
-  if (!usernameOk || !passwordOk) return jsonError("AUTH_REQUIRED", "Invalid credentials", 401)
+  if (!usernameOk || !passwordOk) {
+    return await recordPasswordFailure(request, env.DB) ?? jsonError("AUTH_REQUIRED", "Invalid credentials", 401)
+  }
+  await clearPasswordFailures(request, env.DB)
+  const newlyBlocked = await checkLoginBlock(request, env.DB)
+  if (newlyBlocked) return newlyBlocked
 
   const secondStep = await beginLoginStep(request, env, admin)
   if (secondStep) return secondStep
 
   const now = Date.now()
   const session = await createSessionToken(now)
-  const inserted = await insertSession(env.DB, { hash: session.hash, createdAt: now, expiresAt: session.expiresAt }, admin)
-  if (!inserted) return jsonError("AUTH_REQUIRED", "Invalid credentials", 401)
+  const inserted = await insertSession(env.DB, { hash: session.hash, createdAt: now, expiresAt: session.expiresAt }, admin, await loginIpKey(request))
+  if (!inserted) return await checkLoginBlock(request, env.DB) ?? jsonError("AUTH_REQUIRED", "Invalid credentials", 401)
   // Opportunistic cleanup of dead rows; cheap and keeps the table small.
   await pruneExpiredSessions(env.DB, now)
 
@@ -174,7 +182,7 @@ export async function handleBootstrap(request: Request, env: AuthEnv): Promise<R
   return await handleLogin(
     new Request(request.url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(request.headers.has("CF-Connecting-IP") ? { "CF-Connecting-IP": request.headers.get("CF-Connecting-IP")! } : {}) },
       body: JSON.stringify({ username: name, password }),
     }),
     env

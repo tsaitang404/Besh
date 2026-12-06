@@ -9,7 +9,7 @@ import { handleGetSettings } from '../apps/worker/src/http/settings.ts';
 import { handleLogin, handleSession, handleBootstrapStatus, requireAdmin } from '../apps/worker/src/http/auth.ts';
 import { handleAccountSecurity, verifySecondFactor } from '../apps/worker/src/http/account-security.ts';
 const sql = new DatabaseSync(':memory:');
-for (const migration of ['0001_init.sql', '0002_workers_ai_budget.sql', '0003_account_security.sql']) sql.exec(readFileSync(new URL(`../db/migrations/${migration}`, import.meta.url), 'utf8'));
+for (const migration of ['0001_init.sql', '0002_workers_ai_budget.sql', '0003_account_security.sql', '0009_login_ip_lockout.sql']) sql.exec(readFileSync(new URL(`../db/migrations/${migration}`, import.meta.url), 'utf8'));
 const db = {
  prepare(query) { let values = []; return {
   bind(...args) { values = args; return this; },
@@ -38,7 +38,7 @@ await createAdmin(db, { ...await hashPassword(password), username: 'admin' });
 const originalFetch = globalThis.fetch;
 try {
  globalThis.fetch = async (_url, init) => Response.json({success:init.body.get('secret') === managedEnv.TURNSTILE_SECRET && init.body.get('response') === 'valid-human-token'});
- const managedLogin = input => handleLogin(new Request('https://besh.test/api/auth/login',{method:'POST',body:JSON.stringify({username:'admin',password,...input})}),managedEnv);
+ const managedLogin = input => handleLogin(new Request('https://besh.test/api/auth/login',{method:'POST',headers:{'CF-Connecting-IP':'203.0.113.9'},body:JSON.stringify({username:'admin',password,...input})}),managedEnv);
  assert.equal((await managedLogin({})).status,400,'human verification precedes password login');
  assert.equal((await managedLogin({turnstileToken:'invalid'})).status,400);
  assert.equal((await managedLogin({turnstileToken:'valid-human-token'})).status,200);
@@ -46,7 +46,7 @@ try {
 console.log('PASS: deployment Turnstile secrets sealed, public APIs redact secrets, incomplete config fails closed, valid human verification required before login');
 let admin = await getAdmin(db), session = await createSessionToken();
 await insertSession(db, { hash: session.hash, createdAt: Date.now(), expiresAt: session.expiresAt }, admin);
-const request = (path, body, cookie = session.token) => new Request(`https://besh.test/api/auth/security/${path}`, { method: 'POST', headers: { Cookie: `besh_session=${cookie}` }, body: JSON.stringify(body) });
+const request = (path, body, cookie = session.token) => new Request(`https://besh.test/api/auth/security/${path}`, { method: 'POST', headers: { Cookie: `besh_session=${cookie}`, 'CF-Connecting-IP':'203.0.113.9' }, body: JSON.stringify(body) });
 const call = (path, body) => handleAccountSecurity(request(path, body), env, path);
 // RFC 6238 SHA-1 vector, reduced to six digits.
 assert.equal(await totp('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', 1), '287082');
@@ -66,7 +66,7 @@ assert.equal(sql.prepare('SELECT count(*) AS n FROM admin_sessions WHERE token_h
 assert.equal(await verifySecondFactor(env, code), false, 'enrollment code cannot be reused');
 assert.equal(await verifySecondFactor(env, recoveryCodes[0]), true);
 assert.equal(await verifySecondFactor(env, recoveryCodes[0]), false);
-const login = (extra = {}) => handleLogin(new Request('https://besh.test/api/auth/login', { method: 'POST', body: JSON.stringify({ username: 'admin', password, ...extra }) }), env);
+const login = (extra = {}) => handleLogin(new Request('https://besh.test/api/auth/login', { method: 'POST', headers:{'CF-Connecting-IP':'203.0.113.9'}, body: JSON.stringify({ username: 'admin', password, ...extra }) }), env);
 response = await login({ password: 'wrong' }); assert.equal(response.status, 401);
 response = await login(); assert.equal(response.status, 200); assert.equal(response.headers.get('Set-Cookie'), null);
 const secondStep = await response.json();
@@ -76,7 +76,7 @@ assert.ok(!sql.prepare("SELECT id FROM auth_challenges WHERE purpose = 'login-st
 assert.equal((await handleAccountSecurity(request('status', {}, secondStep.stageToken), env, 'status')).status, 401, 'password proof is not an admin session');
 assert.equal((await call('login/verify', { code: recoveryCodes[1] })).status, 401, 'second factor requires password proof');
 assert.equal((await call('login/verify', { stageToken: secondStep.stageToken, code: 'invalid' })).status, 401);
-const wrongOrigin = new Request('https://other.test/api/auth/security/login/verify', {method:'POST',body:JSON.stringify({stageToken:secondStep.stageToken,code:recoveryCodes[1]})});
+const wrongOrigin = new Request('https://other.test/api/auth/security/login/verify', {method:'POST',headers:{'CF-Connecting-IP':'203.0.113.9'},body:JSON.stringify({stageToken:secondStep.stageToken,code:recoveryCodes[1]})});
 assert.equal((await handleAccountSecurity(wrongOrigin, env, 'login/verify')).status, 401, 'password proof is origin-bound');
 response = await call('login/verify', {stageToken:secondStep.stageToken,code:recoveryCodes[1]}); assert.equal(response.status, 200);
 session.token = response.headers.get('Set-Cookie').split(';')[0].split('=')[1];

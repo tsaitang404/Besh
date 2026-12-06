@@ -653,9 +653,11 @@ function LoginScreen({ onDone }: { onDone: () => void }) {
     try {
       await passkeyLogin(current.stageToken, controller.signal)
       if (!controller.signal.aborted) done()
-    } catch {
+    } catch (error) {
       if (!controller.signal.aborted && !completed.current) {
-        setError(current.methods.totp
+        setError(error instanceof ApiError && error.code === "LOGIN_LOCKED"
+          ? t("auth.ipLocked", { minutes: Math.max(1, Math.ceil((error.retryAfterSeconds ?? 600) / 60)) })
+          : current.methods.totp
           ? text("通行密钥未完成，可重试或直接使用动态码、恢复码。", "Passkey verification did not finish. Retry or use an authenticator or recovery code.")
           : text("通行密钥未完成，请重试或返回重新登录。", "Passkey verification did not finish. Retry or return to sign in again."))
       }
@@ -694,7 +696,9 @@ function LoginScreen({ onDone }: { onDone: () => void }) {
       setStep(result)
 
     } catch (reason) {
-      setError(step
+      setError(reason instanceof ApiError && reason.code === "LOGIN_LOCKED"
+        ? t("auth.ipLocked", { minutes: Math.max(1, Math.ceil((reason.retryAfterSeconds ?? 600) / 60)) })
+        : step
         ? text("验证码无效或登录已过期，请重试或返回重新登录。", "Invalid code or expired sign-in. Retry or return to sign in again.")
         : reason instanceof ApiError && reason.status === 401
           ? t("auth.passwordFailed")

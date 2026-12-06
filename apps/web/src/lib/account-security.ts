@@ -1,3 +1,4 @@
+import { ApiError } from "./api"
 import { startAuthentication, startRegistration, WebAuthnAbortService } from "@simplewebauthn/browser"
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser"
 export type LoginStep = { authenticated: false; secondFactorRequired: true; stageToken: string; methods: { passkey: boolean; totp: boolean } }
@@ -10,7 +11,7 @@ export async function securityRequest<T>(path: string, body?: unknown, signal?: 
     headers: { "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const result = await response.json()
-  if (!response.ok) throw new Error(result.error?.message ?? "Request failed")
+  if (!response.ok) throw new ApiError(result.error?.code ?? "INTERNAL", result.error?.message ?? "Request failed", response.status, Number(response.headers.get("Retry-After")) || undefined)
   return result as T
 }
 export async function passkeyLogin(stageToken: string, signal?: AbortSignal) {

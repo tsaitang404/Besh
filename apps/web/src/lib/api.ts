@@ -13,12 +13,14 @@ export type { AiErrorCode, ErrorCode }
 export class ApiError extends Error {
   readonly code: ErrorCode
   readonly status: number
+  readonly retryAfterSeconds?: number
 
-  constructor(code: ErrorCode, message: string, status: number) {
+  constructor(code: ErrorCode, message: string, status: number, retryAfterSeconds?: number) {
     super(message)
     this.name = "ApiError"
     this.code = code
     this.status = status
+    this.retryAfterSeconds = retryAfterSeconds
   }
 }
 
@@ -89,7 +91,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch {
       // A non-JSON error body keeps the generic code.
     }
-    throw new ApiError(code, message, response.status)
+    throw new ApiError(code, message, response.status, Number(response.headers.get("Retry-After")) || undefined)
   }
   return text.length > 0 ? (JSON.parse(text) as T) : (undefined as T)
 }

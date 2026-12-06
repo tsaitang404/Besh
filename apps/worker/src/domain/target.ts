@@ -137,6 +137,11 @@ function parseAddress(address: string): ParsedAddress | null {
   return { canonical, kind: "public" }
 }
 
+/** Canonicalize an IP literal without imposing SSH target-routing policy. */
+export function canonicalIpAddress(value: string): string | null {
+  return parseAddress(value)?.canonical ?? null
+}
+
 /** Classifies canonical addresses, not textual prefixes of unexpanded IPv6. */
 export function classifyAddress(address: string): AddressKind {
   return parseAddress(address)?.kind ?? "invalid"
