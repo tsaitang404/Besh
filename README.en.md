@@ -176,3 +176,9 @@ npx wrangler deploy
 ```
 
 Keep the existing `CREDENTIAL_KEY`. Run `npm run test:security` for security regression and Chromium virtual-authenticator tests. Install the test browser with `npx playwright install chromium`, or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to an existing Chromium executable.
+
+### Password failure lockout
+
+Five invalid username/password submissions from one IP within a rolling ten-minute window block sign-in for ten minutes, starting at the fifth failure. A blocked IP cannot sign in with a correct password or an existing second-factor stage token. Requests during a block do not extend it. Successful password verification clears failures only when no active block exists. Malformed requests, service errors and invalid second-factor codes do not count; existing sessions remain usable. The general request limiter remains in place.
+
+The login page shows the wait time; the API returns `429`, `LOGIN_LOCKED` and `Retry-After`. Apply `0009_login_ip_lockout.sql` through the D1 migration process before upgrading. This feature does not enable or change Turnstile. The client IP comes only from Cloudflare's `CF-Connecting-IP`; missing/invalid production IPs fail closed. HTTP localhost uses a separate development identity.

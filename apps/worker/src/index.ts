@@ -99,6 +99,7 @@ export default {
    */
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(env.DB.batch([
+      env.DB.prepare("DELETE FROM login_ip_lockouts WHERE blocked_until <= ? AND updated_at <= ?").bind(Date.now(), Date.now() - 10 * 60 * 1000),
       env.DB.prepare("DELETE FROM mcp_leases WHERE expires_at<?").bind(Date.now()),
       env.DB.prepare("DELETE FROM mcp_audit WHERE created_at<?").bind(Date.now()-90*86400000),
     ]))

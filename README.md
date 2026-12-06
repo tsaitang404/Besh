@@ -191,3 +191,13 @@ npx wrangler deploy
 ```
 
 需要保留原有 `CREDENTIAL_KEY`。通行密钥需要 HTTPS（本地 localhost 例外），实体安全密钥必须支持 PIN 或生物识别等用户验证。安全回归测试运行 `npm run test:security`；首次运行可用 `npx playwright install chromium` 安装测试浏览器，也可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定已有 Chromium。
+
+### 登录密码失败限制
+
+同一来源 IP 在最近十分钟内累计五次用户名或密码错误，第五次起禁止登录十分钟。
+封禁期间正确密码和已有的二次认证阶段令牌也不能登录，重复请求不延长封禁；密码验证成功且未被封禁时清零失败记录。
+参数错误、服务异常和二次验证码错误不计入密码失败次数，已登录会话不受影响。原有请求频率限制继续生效。
+登录页显示等待时间，接口返回 `429`、`LOGIN_LOCKED` 和 `Retry-After`。
+
+升级前需应用 `0009_login_ip_lockout.sql`（使用前述 D1 migrations apply 流程）。此功能不要求开启 Turnstile，也不修改其设置。
+来源使用 Cloudflare 提供的 `CF-Connecting-IP`，忽略其他转发头；生产缺失或无效来源时拒绝登录。本地 HTTP localhost 使用单独测试来源。

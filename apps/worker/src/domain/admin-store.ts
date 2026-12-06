@@ -81,15 +81,17 @@ export async function updateAdminPassword(
 export async function insertSession(
   db: D1Database,
   session: { hash: string; createdAt: number; expiresAt: number },
-  expected: PasswordRecord & { securityVersion: number }
+  expected: PasswordRecord & { securityVersion: number },
+  loginIp?: string | null
 ): Promise<boolean> {
   // The check and insert are a single statement: a login verified before a
   // password change cannot insert a new session after that change revoked them.
   const result = await db
     .prepare(
-      "INSERT INTO admin_sessions (token_hash, created_at, expires_at) SELECT ?, ?, ? FROM admin WHERE id = 1 AND password_hash = ? AND salt = ? AND iterations = ? AND security_version = ?"
+      "INSERT INTO admin_sessions (token_hash, created_at, expires_at) SELECT ?, ?, ? FROM admin WHERE id = 1 AND password_hash = ? AND salt = ? AND iterations = ? AND security_version = ?" +
+      (loginIp ? " AND NOT EXISTS (SELECT 1 FROM login_ip_lockouts WHERE ip_key = ? AND blocked_until > ?)" : "")
     )
-    .bind(session.hash, session.createdAt, session.expiresAt, expected.hash, expected.salt, expected.iterations, expected.securityVersion)
+    .bind(session.hash, session.createdAt, session.expiresAt, expected.hash, expected.salt, expected.iterations, expected.securityVersion, ...(loginIp ? [loginIp, Date.now()] : []))
     .run()
   return result.meta.changes === 1
 }

@@ -1,3 +1,4 @@
+import { checkLoginBlock, loginIpKey } from "../domain/login-lockout.ts"
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server"
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server"
 import { getAdmin, insertSession } from "../domain/admin-store.ts"
@@ -47,9 +48,11 @@ export async function verifySecondFactor(env: AuthEnv, code: unknown): Promise<b
   const used = await env.DB.prepare("DELETE FROM recovery_codes WHERE hash = ? RETURNING hash").bind(await hashSessionToken(code.trim().toLowerCase())).first()
   return !!used
 }
-export async function issueSecuritySession(request: Request, env: AuthEnv, admin: AdminRow): Promise<Response> {
+export async function issueSecuritySession(request: Request, env: AuthEnv, admin: AdminRow, login = false): Promise<Response> {
+  const blocked = login ? await checkLoginBlock(request, env.DB) : null
+  if (blocked) return blocked
   const now = Date.now(), session = await createSessionToken(now)
-  if (!await insertSession(env.DB, { hash: session.hash, createdAt: now, expiresAt: session.expiresAt }, admin)) return jsonError("AUTH_REQUIRED", "Authentication changed; sign in again", 401)
+  if (!await insertSession(env.DB, { hash: session.hash, createdAt: now, expiresAt: session.expiresAt }, admin, login ? await loginIpKey(request) : undefined)) return (login ? await checkLoginBlock(request, env.DB) : null) ?? jsonError("AUTH_REQUIRED", "Authentication changed; sign in again", 401)
   return json({ authenticated: true }, 200, { "Set-Cookie": buildSessionCookie(session.token, { secure: new URL(request.url).protocol === "https:" }) })
 }
 /** Password proof is short-lived, origin-bound and cannot authorize normal API access. */
@@ -112,6 +115,7 @@ async function changeSecurity(request: Request, env: AuthEnv, admin: AdminRow, s
 }
 export async function handleAccountSecurity(request: Request, env: AuthEnv, path: string): Promise<Response> {
   const publicRoute = path === "passkey/options" || path === "passkey/verify" || path === "login/verify"
+  if (publicRoute) { const blocked = await checkLoginBlock(request, env.DB); if (blocked) return blocked }
   if (!publicRoute) { const denied = await requireAdmin(request, env); if (denied) return denied }
   if (path === "status" && request.method === "GET") {
     const state = await securityState(env.DB)
@@ -137,7 +141,7 @@ export async function handleAccountSecurity(request: Request, env: AuthEnv, path
       return jsonError("AUTH_REQUIRED", "Invalid authenticator or recovery code", 401)
     }
     if (!await consumeLoginStep(request, env, admin, stageHash!)) return jsonError("AUTH_REQUIRED", "Password verification expired; sign in again", 401)
-    return issueSecuritySession(request, env, admin)
+    return issueSecuritySession(request, env, admin, true)
   }
   if (path === "passkey/options") {
     if (keys.results.length === 0) return jsonError("INVALID_REQUEST", "No passkey is registered", 400)
@@ -157,7 +161,7 @@ export async function handleAccountSecurity(request: Request, env: AuthEnv, path
       const update = await env.DB.prepare("UPDATE passkeys SET counter = ? WHERE id = ? AND counter = ?").bind(result.authenticationInfo.newCounter, stored.id, stored.counter).run()
       if (update.meta.changes !== 1) throw Error()
       if (!await consumeLoginStep(request, env, admin, stageHash!)) return jsonError("AUTH_REQUIRED", "Password verification expired; sign in again", 401)
-      return issueSecuritySession(request, env, admin)
+      return issueSecuritySession(request, env, admin, true)
     } catch { return jsonError("AUTH_REQUIRED", "Invalid passkey", 401) }
   }
   // Completion is bound to the authenticated session and the reauthentication at start.
