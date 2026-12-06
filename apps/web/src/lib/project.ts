@@ -1,4 +1,4 @@
-export const PROJECT_URL = "https://github.com/hoobxo/Besh"
+export const PROJECT_URL = "https://github.com/tsaitang404/Besh"
 
 /* Injected by Vite from the root package.json, so the number in the About page
    is the one in the release tag and the manifest. */
