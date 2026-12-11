@@ -36,6 +36,14 @@ The SSH implementation behind the terminal and SFTP was extracted from the SSH s
 - CPU / memory / disk percentage and usage, collected as soon as a session connects and refreshed every 15 seconds
 - When the core count cannot be read, only the triple is shown — no percentage is invented
 
+**Remote MCP endpoint**
+
+- Exposes a Streamable HTTP MCP endpoint at `POST /mcp` for MCP-capable clients, authenticated with a Cloudflare Access service token; the JWT is verified on every request
+- Machine identities must be registered and enabled through the Besh admin API. Grants are scoped by machine, server and tool; disabling, expiry or revocation blocks subsequent calls
+- Tools cover server listing/status, fixed system/disk/memory diagnostics, direct SSH command execution and background command tasks. Creating, updating and deleting server inventory require separate grants
+- SSH operations verify the registered host fingerprint; credentials are encrypted at rest in D1. Calls are audited; command text is not logged, only its SHA-256 digest
+- **Important:** `command_exec` / `command_start` run client-supplied commands directly with the configured SSH account's privileges. They do not pass through the AI assistant's human approval flow. Grant them only to trusted machine identities and scope access carefully
+
 **AI assistant**
 
 - Streaming output, interruptible while it is being generated
